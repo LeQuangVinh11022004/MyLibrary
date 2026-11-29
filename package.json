@@ -10,7 +10,9 @@
     "preview": "vite preview",
     "start:api": "node server/index.js",
     "docker:up": "docker compose --env-file docker.env up -d --build",
-    "docker:down": "docker compose down"
+    "docker:down": "docker compose down",
+    "test": "node --test",
+    "test:build": "npm run build"
   },
   "dependencies": {
     "@lingo-reader/mobi-parser": "0.4.7",

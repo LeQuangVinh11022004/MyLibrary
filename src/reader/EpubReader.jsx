@@ -10,11 +10,36 @@ const THEMES = {
   dark: { background: "#20241f", color: "#eee9df" },
 };
 
+function applyRenditionStyles(rendition, { theme, fontSize, lineHeight, fontFamily }) {
+  const colors = THEMES[theme] || THEMES.light;
+  rendition.themes.default({
+    "html, body": {
+      background: `${colors.background} !important`,
+      color: `${colors.color} !important`,
+    },
+    body: {
+      background: `${colors.background} !important`,
+      color: `${colors.color} !important`,
+      "font-family": `${fontFamily} !important`,
+      "line-height": `${lineHeight} !important`,
+    },
+    "p, li, blockquote": { "line-height": `${lineHeight} !important` },
+    "p": { margin: "0 0 .85em !important", "text-align": "left !important" },
+    "h1, h2, h3, h4": { "line-height": "1.35 !important", color: `${colors.color} !important` },
+    "a": { color: "inherit !important", "text-decoration-color": "rgba(127, 127, 127, .5) !important" },
+    "img, svg, video": { "max-width": "100% !important", height: "auto !important" },
+  });
+  rendition.themes.fontSize(`${fontSize}px`);
+}
+
 export const EpubReader = forwardRef(function EpubReader({
   blob,
   initialProgress,
   theme,
   fontSize,
+  lineHeight = 1.8,
+  fontFamily = 'Literata, Georgia, serif',
+  pageWidth = 860,
   onLocation,
   onProgress,
   onToc,
@@ -28,33 +53,56 @@ export const EpubReader = forwardRef(function EpubReader({
   const initialProgressRef = useRef(initialProgress);
   const onSectionRef = useRef(onSection);
   const onSelectTextRef = useRef(onSelectText);
+  const settingsRef = useRef({ theme, fontSize, lineHeight, fontFamily });
+  const searchStateRef = useRef({ query: "", matches: [], index: 0 });
   onSectionRef.current = onSection;
   onSelectTextRef.current = onSelectText;
+  settingsRef.current = { theme, fontSize, lineHeight, fontFamily };
   useImperativeHandle(ref, () => ({
     previous: () => renditionRef.current?.prev(),
     next: () => renditionRef.current?.next(),
     goTo: (progress) => renditionRef.current?.display(progress?.href || progress?.cfi || progress?.percentage || undefined),
-    search: async (query) => {
+    search: async (query, options = {}) => {
       const book = bookRef.current;
       const rendition = renditionRef.current;
       if (!book || !rendition) throw new Error("EPUB chưa sẵn sàng để tìm kiếm.");
       const cleanQuery = query.toLocaleLowerCase("vi");
-      const currentSectionIndex = rendition.currentLocation()?.start?.index;
-      for (const section of book.spine.spineItems) {
-        let found = false;
-        try {
-          await section.load(book.load.bind(book));
-          const [match] = section.find(cleanQuery);
-          if (match) {
-            await rendition.display(match.cfi);
-            found = true;
-            return `Tìm thấy trong sách: “${match.excerpt}”`;
+      let state = searchStateRef.current;
+      if (state.query !== cleanQuery) {
+        const matches = [];
+        for (const section of book.spine.spineItems) {
+          try {
+            await section.load(book.load.bind(book));
+            const found = section.find(cleanQuery);
+            for (const match of found) {
+              matches.push({ cfi: match.cfi, excerpt: match.excerpt || "" });
+            }
+          } catch {
+            // A single malformed section should not stop the whole search.
+          } finally {
+            section.unload();
           }
-        } finally {
-          if (!found && section.index !== currentSectionIndex) section.unload();
         }
+        state = { query: cleanQuery, matches, index: 0 };
+        searchStateRef.current = state;
       }
-      return "Không tìm thấy nội dung phù hợp trong EPUB.";
+      if (!state.matches.length) {
+        return { total: 0, current: 0, message: "Không tìm thấy nội dung phù hợp trong EPUB." };
+      }
+      if (options.direction === "next") {
+        state.index = (state.index + 1) % state.matches.length;
+      } else if (options.direction === "prev") {
+        state.index = (state.index - 1 + state.matches.length) % state.matches.length;
+      } else {
+        state.index = 0;
+      }
+      const match = state.matches[state.index];
+      await rendition.display(match.cfi);
+      return {
+        total: state.matches.length,
+        current: state.index + 1,
+        message: match.excerpt ? `“${match.excerpt}”` : "Đã mở vị trí tìm thấy.",
+      };
     },
   }), []);
 
@@ -99,17 +147,7 @@ export const EpubReader = forwardRef(function EpubReader({
           spread: "none",
         });
         renditionRef.current = rendition;
-        Object.entries(THEMES).forEach(([name, colors]) => {
-          rendition.themes.register(
-            `library-${name}`,
-            `body { background: ${colors.background} !important; color: ${colors.color} !important; font-family: Literata, Georgia, serif !important; line-height: 1.75 !important; }
-            p, li, blockquote { line-height: 1.75 !important; }
-            p { margin: 0 0 .85em !important; text-align: left !important; }
-            h1, h2, h3, h4 { line-height: 1.35 !important; color: ${colors.color} !important; }
-            a { color: inherit !important; text-decoration-color: rgba(127, 127, 127, .5) !important; }
-            img, svg, video { max-width: 100% !important; height: auto !important; }`,
-          );
-        });
+        applyRenditionStyles(rendition, settingsRef.current);
         rendition.on("relocated", (location) => {
           const position = location.start;
           const percentage = position?.percentage;
@@ -182,8 +220,7 @@ export const EpubReader = forwardRef(function EpubReader({
           console.warn("Không thể khôi phục vị trí EPUB bằng CFI; thử theo phần trăm.", cause);
           await rendition.display(savedPercentage);
         }
-        rendition.themes.fontSize(`${fontSize}px`);
-        rendition.themes.select(`library-${theme}`);
+        applyRenditionStyles(rendition, settingsRef.current);
         onReady();
       } catch (error) {
         destroyBook();
@@ -203,12 +240,11 @@ export const EpubReader = forwardRef(function EpubReader({
   useEffect(() => {
     const rendition = renditionRef.current;
     if (!rendition) return;
-    rendition.themes.fontSize(`${fontSize}px`);
-    rendition.themes.select(`library-${theme}`);
-  }, [fontSize, theme]);
+    applyRenditionStyles(rendition, { theme, fontSize, lineHeight, fontFamily });
+  }, [fontFamily, fontSize, lineHeight, theme]);
 
   return (
-    <div className={`epub-canvas theme-${theme}`}>
+    <div className={`epub-canvas theme-${theme}`} style={{ width: `min(${pageWidth}px, 100%)` }}>
       <button
         type="button"
         className="epub-edge-zone is-prev"

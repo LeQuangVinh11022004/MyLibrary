@@ -19,8 +19,9 @@ function sanitizeHtml(html) {
   return parsed.body.innerHTML;
 }
 
-function makeChapterDocument(html) {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; img-src blob: data:; media-src blob: data:; style-src 'unsafe-inline' blob: data:; font-src blob: data:; object-src 'none'; script-src 'none';"><style>html,body{margin:0;background:#fff;color:#292d28}body{box-sizing:border-box;width:min(100%,52rem);margin-inline:auto;padding:clamp(24px,6vw,76px);font-family:Georgia,serif;line-height:1.9;letter-spacing:.01em;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style></head><body>${html}</body></html>`;
+function makeChapterDocument(html, { theme, fontSize, lineHeight, fontFamily }) {
+  const [background, color] = themeColors(theme);
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; img-src blob: data:; media-src blob: data:; style-src 'unsafe-inline' blob: data:; font-src blob: data:; object-src 'none'; script-src 'none';"><style>html,body{margin:0;background:${background};color:${color}}body{box-sizing:border-box;width:min(100%,52rem);margin-inline:auto;padding:clamp(24px,6vw,76px);font-family:${fontFamily};font-size:${fontSize}px;line-height:${lineHeight};letter-spacing:.01em;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style></head><body>${html}</body></html>`;
 }
 
 function themeColors(theme) {
@@ -28,7 +29,7 @@ function themeColors(theme) {
     light: ["#fffefa", "#292d28"],
     sepia: ["#f5ead5", "#45392d"],
     dark: ["#202820", "#eee9df"],
-  }[theme];
+  }[theme] || ["#fffefa", "#292d28"];
 }
 
 function Azw3Chapter({
@@ -39,6 +40,8 @@ function Azw3Chapter({
   height,
   theme,
   fontSize,
+  lineHeight,
+  fontFamily,
   onMeasure,
   onReady,
   onError,
@@ -69,8 +72,8 @@ function Azw3Chapter({
   }, [book, chapterIndex, isRendered, onError, spineEntry.id]);
 
   const frameHtml = useMemo(
-    () => chapterHtml === null ? "" : makeChapterDocument(chapterHtml),
-    [chapterHtml],
+    () => chapterHtml === null ? "" : makeChapterDocument(chapterHtml, { theme, fontSize, lineHeight, fontFamily }),
+    [chapterHtml, fontFamily, fontSize, lineHeight, theme],
   );
 
   useEffect(() => {
@@ -88,6 +91,8 @@ function Azw3Chapter({
       contentDocument.body.style.backgroundColor = background;
       contentDocument.body.style.color = color;
       contentDocument.body.style.fontSize = `${fontSize}px`;
+      contentDocument.body.style.lineHeight = String(lineHeight);
+      contentDocument.body.style.fontFamily = fontFamily;
       const contentHeight = Math.ceil(Math.max(
         contentDocument.body.scrollHeight,
         contentDocument.body.offsetHeight,
@@ -183,7 +188,7 @@ function Azw3Chapter({
       activeDocument?.removeEventListener("touchend", onDocumentSelection);
       resizeObserver?.disconnect();
     };
-  }, [chapterHtml, chapterIndex, fontSize, onMeasure, onNext, onPrevious, onReady, onSelectText, theme]);
+  }, [chapterHtml, chapterIndex, fontFamily, fontSize, lineHeight, onMeasure, onNext, onPrevious, onReady, onSelectText, theme]);
 
   if (!isRendered) {
     return (
@@ -214,6 +219,9 @@ export const Azw3Reader = forwardRef(function Azw3Reader({
   initialProgress,
   theme,
   fontSize,
+  lineHeight = 1.8,
+  fontFamily = 'Literata, Georgia, serif',
+  pageWidth = 880,
   chapterIndex,
   onChapter,
   onNext,
@@ -227,6 +235,7 @@ export const Azw3Reader = forwardRef(function Azw3Reader({
   const initialScrollDoneRef = useRef(false);
   const activeChapterRef = useRef(initialChapterRef.current);
   const readyRef = useRef(false);
+  const searchStateRef = useRef({ query: "", chapters: [], index: 0 });
   const [chapter, setChapter] = useState(null);
   const [chapterHeights, setChapterHeights] = useState({});
   const [renderedChapters, setRenderedChapters] = useState(() => new Set());
@@ -271,19 +280,38 @@ export const Azw3Reader = forwardRef(function Azw3Reader({
     previous: () => scrollToChapter(activeChapterRef.current - 1),
     first: () => scrollToChapter(0),
     last: () => scrollToChapter((chapter?.spine?.length || 1) - 1),
-    search: async (query) => {
+    search: async (query, options = {}) => {
       if (!chapter) throw new Error("AZW3 chưa sẵn sàng để tìm kiếm.");
       const cleanQuery = query.toLocaleLowerCase("vi");
-      for (let index = 0; index < chapter.spine.length; index += 1) {
-        const contents = chapter.book.loadChapter(chapter.spine[index].id);
-        const searchableText = new DOMParser().parseFromString(sanitizeHtml(contents?.html || ""), "text/html")
-          .body.textContent.toLocaleLowerCase("vi");
-        if (searchableText.includes(cleanQuery)) {
-          scrollToChapter(index);
-          return `Tìm thấy trong chương ${index + 1} / ${chapter.spine.length}.`;
+      let state = searchStateRef.current;
+      if (state.query !== cleanQuery) {
+        const chapters = [];
+        for (let index = 0; index < chapter.spine.length; index += 1) {
+          const contents = chapter.book.loadChapter(chapter.spine[index].id);
+          const searchableText = new DOMParser().parseFromString(sanitizeHtml(contents?.html || ""), "text/html")
+            .body.textContent.toLocaleLowerCase("vi");
+          if (searchableText.includes(cleanQuery)) chapters.push(index);
         }
+        state = { query: cleanQuery, chapters, index: 0 };
+        searchStateRef.current = state;
       }
-      return "Không tìm thấy nội dung phù hợp trong AZW3.";
+      if (!state.chapters.length) {
+        return { total: 0, current: 0, message: "Không tìm thấy nội dung phù hợp trong AZW3." };
+      }
+      if (options.direction === "next") {
+        state.index = (state.index + 1) % state.chapters.length;
+      } else if (options.direction === "prev") {
+        state.index = (state.index - 1 + state.chapters.length) % state.chapters.length;
+      } else {
+        state.index = 0;
+      }
+      const targetChapter = state.chapters[state.index];
+      scrollToChapter(targetChapter);
+      return {
+        total: state.chapters.length,
+        current: state.index + 1,
+        message: `Chương ${targetChapter + 1} / ${chapter.spine.length}`,
+      };
     },
   }), [chapter, onChapter]);
 
@@ -409,7 +437,7 @@ export const Azw3Reader = forwardRef(function Azw3Reader({
   const estimatedHeight = Math.max(420, containerHeight || Math.round(window.innerHeight * 0.8));
   return (
     <div className="azw3-chapter-stage" ref={stageRef}>
-      <div className="azw3-chapter-stack">
+      <div className="azw3-chapter-stack" style={{ width: `min(100%, ${pageWidth}px)` }}>
         {chapter.spine.map((spineEntry, index) => (
           <section
             className="azw3-chapter-card"
@@ -426,6 +454,8 @@ export const Azw3Reader = forwardRef(function Azw3Reader({
               height={chapterHeights[index] || estimatedHeight}
               theme={theme}
               fontSize={fontSize}
+              lineHeight={lineHeight}
+              fontFamily={fontFamily}
               onMeasure={handleMeasure}
               onReady={handleChapterReady}
               onError={handleChapterError}

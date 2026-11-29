@@ -1,17 +1,27 @@
-import { BookOpen, Download, FileText, Heart, Trash2 } from "lucide-react";
-import { formatDate, formatFileSize, getFileKind } from "../lib/library-utils";
+import { BookOpen, Download, Heart, Trash2 } from "lucide-react";
+import { formatDate, formatFileSize, getDocumentProgress, getFileKind } from "../lib/library-utils";
 
 export function DocumentCard({ document, folderName, onOpen, onFavorite, onDownload, onDelete, onRead }) {
   const kind = getFileKind(document);
   const book = ["EPUB", "AZW3"].includes(kind.label);
+  const progress = getDocumentProgress(document.progress);
+  const openLabel = book || kind.label === "PDF" ? "Mở tài liệu" : "Xem tệp";
+
   return (
     <article className={`document-card tone-${kind.tone}`}>
-      <div className="book-art" role="button" tabIndex={0} onClick={onOpen} onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onOpen();
-        }
-      }}>
+      <div
+        className="book-art"
+        role="button"
+        tabIndex={0}
+        aria-label={`${openLabel}: ${document.name}`}
+        onClick={onOpen}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onOpen();
+          }
+        }}
+      >
         <span className="file-tag">{kind.label}</span>
         <button
           className={`favorite-button${document.favorite ? " selected" : ""}`}
@@ -25,7 +35,10 @@ export function DocumentCard({ document, folderName, onOpen, onFavorite, onDownl
           <span className="book-cover-lines"><i /><i /><i /></span>
           <span className="book-leaf"><BookOpen size={25} strokeWidth={1.35} /></span>
         </span>
-        <span className="book-open-label"><BookOpen size={14} /> {book || kind.label === "PDF" ? "Mở tài liệu" : "Xem tệp"}</span>
+        <span className="book-open-label"><BookOpen size={14} /> {progress !== null ? `Đọc tiếp · ${progress}%` : openLabel}</span>
+        {progress !== null && (
+          <span className="book-progress" aria-hidden="true"><i style={{ width: `${progress}%` }} /></span>
+        )}
       </div>
       <div className="document-info">
         <div className="document-title-row">
@@ -33,6 +46,7 @@ export function DocumentCard({ document, folderName, onOpen, onFavorite, onDownl
         </div>
         <div className="document-subtitle">
           <span>{folderName || "Chưa phân loại"}</span><span className="meta-dot" />{formatFileSize(document.size)}
+          {progress !== null && <><span className="meta-dot" /><span className="document-progress-text">{progress}%</span></>}
         </div>
         <div className="document-footer">
           <span>{formatDate(document.addedAt)}</span>

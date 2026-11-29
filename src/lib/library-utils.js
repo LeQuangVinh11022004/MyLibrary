@@ -14,6 +14,7 @@ export function mapDocument(row) {
     folderId: row.folder_id,
     relativePath: row.relative_path || "",
     storagePath: row.storage_path,
+    progress: row.reading_progress || null,
   };
 }
 
@@ -43,8 +44,31 @@ export function formatFileSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const DATE_FORMATTER = new Intl.DateTimeFormat("vi-VN", { day: "numeric", month: "short", year: "numeric" });
+
 export function formatDate(value) {
-  return new Intl.DateTimeFormat("vi-VN", { day: "numeric", month: "short", year: "numeric" }).format(new Date(value));
+  return DATE_FORMATTER.format(new Date(value));
+}
+
+/** Turn a stored reading-progress object into a 0–100 percentage, when possible. */
+export function getDocumentProgress(progress) {
+  if (!progress) return null;
+  const clamp = (value) => Math.min(100, Math.max(0, Math.round(value)));
+  if (progress.format === "pdf"
+      && Number.isFinite(progress.pageNumber) && Number.isFinite(progress.totalPages) && progress.totalPages > 0) {
+    return clamp((progress.pageNumber / progress.totalPages) * 100);
+  }
+  if (progress.format === "epub" && Number.isFinite(progress.percentage)) {
+    return clamp(progress.percentage * 100);
+  }
+  if (progress.format === "azw3"
+      && Number.isFinite(progress.chapterIndex) && Number.isFinite(progress.totalChapters) && progress.totalChapters > 0) {
+    return clamp(((progress.chapterIndex + 1) / progress.totalChapters) * 100);
+  }
+  if (progress.format === "text" && Number.isFinite(progress.percentage)) {
+    return clamp(progress.percentage * 100);
+  }
+  return null;
 }
 
 export function getFolderPath(folder, folders) {

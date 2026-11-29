@@ -14,7 +14,7 @@ import {
   STORAGE_BUCKET,
 } from "../lib/library-utils";
 
-const DOCUMENT_COLUMNS = "id,name,content_type,size_bytes,added_at,last_opened,favorite,status,folder_id,relative_path,storage_path";
+const DOCUMENT_COLUMNS = "id,name,content_type,size_bytes,added_at,last_opened,favorite,status,folder_id,relative_path,storage_path,reading_progress";
 const FOLDER_COLUMNS = "id,name,parent_id,created_at";
 const HASH_QUERY_BATCH_SIZE = 100;
 
@@ -40,6 +40,7 @@ export function useLibrary(user, notify) {
   const [folders, setFolders] = useState([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState({ done: 0, total: 0 });
 
   const reload = useCallback(async () => {
     if (!supabase || !user) {
@@ -118,7 +119,9 @@ export function useLibrary(user, notify) {
     let duplicates = 0;
     const tooLarge = allFiles.length - accepted.length;
     const failures = [];
+    const newDocuments = [];
     setUploading(true);
+    setUploadProgress({ done: 0, total: accepted.length });
     try {
       const preparedFiles = [];
       for (const file of accepted) {
@@ -158,9 +161,13 @@ export function useLibrary(user, notify) {
       }
 
       const uploadedHashes = new Set();
+      let processed = 0;
+      setUploadProgress({ done: 0, total: preparedFiles.length });
       for (const { file, targetFolderId, relativePath, contentSha256 } of preparedFiles) {
         if (existingHashes.has(contentSha256) || uploadedHashes.has(contentSha256)) {
           duplicates += 1;
+          processed += 1;
+          setUploadProgress({ done: processed, total: preparedFiles.length });
           continue;
         }
         try {
@@ -170,7 +177,7 @@ export function useLibrary(user, notify) {
           const { error: uploadError } = await supabase.storage.from(STORAGE_BUCKET)
             .upload(storagePath, file, { contentType: type, upsert: false });
           if (uploadError) throw uploadError;
-          const { error } = await supabase.from("library_documents").insert({
+          const { data: inserted, error } = await supabase.from("library_documents").insert({
             id,
             owner_id: user.id,
             folder_id: targetFolderId,
@@ -180,7 +187,7 @@ export function useLibrary(user, notify) {
             size_bytes: file.size,
             relative_path: relativePath,
             content_sha256: contentSha256,
-          });
+          }).select(DOCUMENT_COLUMNS).single();
           if (error) {
             const { error: cleanupError } = await supabase.storage.from(STORAGE_BUCKET).remove([storagePath]);
             if (cleanupError) throw new Error(`${error.message}; không thể dọn file tải dở: ${cleanupError.message}`);
@@ -191,14 +198,21 @@ export function useLibrary(user, notify) {
             }
             throw error;
           }
+          if (inserted) newDocuments.push(mapDocument(inserted));
           uploaded += 1;
           uploadedHashes.add(contentSha256);
         } catch (error) {
           console.error(`Không thể tải lên ${file.name}.`, error);
           failures.push(`${file.name}: ${getUploadErrorMessage(error)}`);
+        } finally {
+          processed += 1;
+          setUploadProgress({ done: processed, total: preparedFiles.length });
         }
       }
-      await reload();
+      if (newDocuments.length) {
+        setDocuments((items) => [...newDocuments, ...items]);
+        invalidateCachedLibrarySnapshot(user.id);
+      }
       const summary = [
         uploaded && `Đã tải ${uploaded} tệp lên.`,
         duplicates && `Bỏ qua ${duplicates} tệp trùng.`,
@@ -209,8 +223,9 @@ export function useLibrary(user, notify) {
       notify(summary || "Không có tệp phù hợp để tải lên.");
     } finally {
       setUploading(false);
+      setUploadProgress({ done: 0, total: 0 });
     }
-  }, [ensureFolder, notify, reload, user]);
+  }, [ensureFolder, notify, user]);
 
   const toggleFavorite = useCallback(async (id) => {
     const item = documents.find((document) => document.id === id);
@@ -267,6 +282,7 @@ export function useLibrary(user, notify) {
     folders,
     loading,
     uploading,
+    uploadProgress,
     reload,
     createFolder,
     uploadFiles,

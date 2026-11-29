@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { LogIn, LogOut, Menu, Search, Upload, X } from "lucide-react";
 
-export function TopBar({ user, search, onSearch, onMenu, onUpload, onAuth, onSignOut, uploading = false }) {
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+
+export function TopBar({ user, search, onSearch, onMenu, onUpload, onAuth, onSignOut, uploading = false, title }) {
   const searchRef = useRef(null);
   const [searchOpen, setSearchOpen] = useState(false);
 
@@ -28,7 +30,11 @@ export function TopBar({ user, search, onSearch, onMenu, onUpload, onAuth, onSig
   return (
     <header className="topbar">
       <button className="icon-button mobile-menu" type="button" onClick={onMenu} aria-label="Mở menu"><Menu size={20} /></button>
-      <div className="breadcrumb"><span>Thư viện</span><span className="breadcrumb-slash">/</span><strong>Không gian của bạn</strong></div>
+      <div className="breadcrumb">
+        <span>Thư viện</span>
+        <span className="breadcrumb-slash">/</span>
+        <strong>{title || "Không gian của bạn"}</strong>
+      </div>
       <div className="topbar-actions">
         <div className={`search-field${searchOpen ? " search-expanded" : ""}`}>
           <Search className="search-icon" size={18} aria-hidden="true" />
@@ -47,8 +53,13 @@ export function TopBar({ user, search, onSearch, onMenu, onUpload, onAuth, onSig
             }}
             placeholder="Tìm sách, tài liệu..."
             aria-label="Tìm tài liệu"
+            aria-keyshortcuts="Control+K Meta+K"
           />
-          <kbd>⌘ K</kbd>
+          {search ? (
+            <button className="search-clear" type="button" onClick={() => onSearch("")} aria-label="Xóa tìm kiếm" title="Xóa tìm kiếm"><X size={15} /></button>
+          ) : (
+            <kbd>{IS_MAC ? "⌘ K" : "Ctrl K"}</kbd>
+          )}
           {searchOpen && <button className="mobile-search-close" type="button" onClick={closeSearch} aria-label="Đóng tìm kiếm"><X size={18} /></button>}
         </div>
         <button className="button button-quiet auth-top-button" type="button" onClick={user ? onSignOut : onAuth} aria-label={user ? "Đăng xuất" : "Đăng nhập"}>

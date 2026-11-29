@@ -41,7 +41,20 @@ export function ReaderAnnotations({ open, annotations, onClose, onBookmark, onCr
       <form className="reader-note-form" onSubmit={submit}>
         <button className="reader-control" type="button" onClick={onBookmark}>Đánh dấu vị trí hiện tại</button>
         <label htmlFor="reader-note">Ghi chú tại vị trí đang đọc</label>
-        <textarea id="reader-note" value={note} onChange={(event) => setNote(event.target.value)} maxLength={5000} placeholder="Viết điều bạn muốn nhớ…" rows={3} />
+        <textarea
+          id="reader-note"
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          onKeyDown={(event) => {
+            if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+              event.preventDefault();
+              submit(event);
+            }
+          }}
+          maxLength={5000}
+          placeholder="Viết điều bạn muốn nhớ… (Ctrl + Enter để lưu)"
+          rows={3}
+        />
         {error && <p className="reader-annotation-error" role="alert">{error}</p>}
         <button className="reader-control" type="submit" disabled={busy || !note.trim()}>{busy ? "Đang lưu…" : "Lưu ghi chú"}</button>
       </form>

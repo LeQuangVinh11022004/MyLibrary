@@ -675,3 +675,182 @@ html { color-scheme: light; scroll-behavior: smooth; -webkit-tap-highlight-color
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 
+
+/* --------------------------------------------------------------------------
+   Library UX: compact hero, drag & drop, upload progress, reading progress
+   -------------------------------------------------------------------------- */
+.hero-actions {
+  position: absolute;
+  z-index: 3;
+  right: 28px;
+  bottom: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hero-actions .hero-upload {
+  position: static;
+  right: auto;
+  bottom: auto;
+}
+.hero-continue {
+  border-color: #ffffff5c;
+  background: #ffffff1f;
+  color: #fffaf0;
+  backdrop-filter: blur(8px);
+}
+.hero-continue:hover:not(:disabled) {
+  border-color: #ffffff8c;
+  background: #ffffff30;
+  color: #ffffff;
+}
+.hero.is-compact {
+  min-height: 208px;
+  padding: 31px clamp(26px, 4vw, 54px);
+}
+.hero.is-compact h1 {
+  font-size: clamp(28px, 3.2vw, 40px);
+  letter-spacing: -1.2px;
+}
+.hero.is-compact .hero-copy > p {
+  max-width: 480px;
+}
+.hero.is-compact .hero-art {
+  opacity: .66;
+}
+
+.upload-banner {
+  display: grid;
+  gap: 8px;
+}
+.upload-banner-text {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.upload-banner-text strong {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+.upload-progress-track {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #d9e5d4;
+}
+.upload-progress-track > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #5d8a66, #86b28c);
+  transition: width .2s ease;
+}
+
+.book-progress {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 4px;
+  background: #ffffff66;
+}
+.book-progress > i {
+  display: block;
+  height: 100%;
+  border-radius: 0 99px 99px 0;
+  background: #47745b;
+}
+.list-layout .book-progress {
+  display: none;
+}
+.document-progress-text {
+  flex: 0 0 auto;
+  color: #4f7655;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.search-clear {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: #eef1e9;
+  color: #737a70;
+  cursor: pointer;
+}
+.search-clear:hover {
+  background: #e3ebdf;
+  color: #315640;
+}
+
+.drop-overlay {
+  position: fixed;
+  z-index: 90;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: #1d2b2399;
+  backdrop-filter: blur(6px);
+  animation: fade-in .12s ease-out;
+  pointer-events: none;
+}
+.drop-overlay-card {
+  width: min(440px, 100%);
+  display: grid;
+  justify-items: center;
+  gap: 9px;
+  padding: 38px 28px;
+  border: 2px dashed #b9d1b8;
+  border-radius: 24px;
+  background: linear-gradient(160deg, #fffdf8, #f7faf3);
+  color: #315640;
+  box-shadow: 0 28px 80px #14231d47;
+  text-align: center;
+}
+.drop-overlay-card svg {
+  color: #47745b;
+}
+.drop-overlay-card strong {
+  font: 600 19px/1.3 var(--serif);
+}
+.drop-overlay-card span {
+  color: #737d73;
+  font-size: 12px;
+}
+
+@media (max-width: 680px) {
+  .hero.is-compact {
+    min-height: 198px;
+    padding: 24px 18px;
+  }
+  .hero.is-compact h1 {
+    font-size: clamp(25px, 7.4vw, 33px);
+  }
+  .hero-actions {
+    right: 14px;
+    bottom: 12px;
+    gap: 6px;
+  }
+  .hero-actions .button {
+    min-height: 38px;
+    padding: 0 11px;
+    font-size: 9.5px;
+  }
+  .search-field:not(.search-expanded) .search-clear {
+    display: none;
+  }
+  .drop-overlay-card {
+    padding: 30px 20px;
+    border-radius: 20px;
+  }
+  .drop-overlay-card strong {
+    font-size: 17px;
+  }
+}

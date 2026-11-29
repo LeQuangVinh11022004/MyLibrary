@@ -546,6 +546,9 @@ const server = createServer(async (request, response) => {
           fontSize: Number.isFinite(Number(body.fontSize))
             ? Math.min(30, Math.max(14, Number(body.fontSize)))
             : 19,
+          lineHeight: ["compact", "normal", "relaxed"].includes(body.lineHeight) ? body.lineHeight : "normal",
+          pageWidth: ["narrow", "medium", "wide"].includes(body.pageWidth) ? body.pageWidth : "medium",
+          fontFamily: ["serif", "sans"].includes(body.fontFamily) ? body.fontFamily : "serif",
           updatedAt: Date.now(),
         };
         await redis.set(key, JSON.stringify(prefs), "EX", PREFS_TTL_SECONDS);

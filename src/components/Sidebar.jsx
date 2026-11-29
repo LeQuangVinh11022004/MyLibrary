@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { BookOpen, Clock3, Database, Folder, FolderPlus, Heart, LibraryBig, Plus, RefreshCw, ShieldAlert, Upload, X } from "lucide-react";
-import { getFolderPath } from "../lib/library-utils";
+import { buildFolderIndex } from "../lib/folder-index";
 import { fetchApiHealth } from "../lib/redis-api";
 
 const NAV_ITEMS = [
@@ -11,11 +11,34 @@ const NAV_ITEMS = [
 ];
 
 export function Sidebar({
-  user, sessions = [], maxSessions = 3, view, folderId, folders, documents, open, onClose, onViewChange, onFolderSelect,
-  onUpload, onUploadFolder, onCreateFolder, onAuth, onSignOut, onRevokeOtherSessions,
+  user, sessions = [], maxSessions = 3, view, folderId, folders = [], documents = [], folderIndex,
+  open, onClose, onViewChange, onFolderSelect, onUpload, onUploadFolder, onCreateFolder, onAuth, onSignOut,
+  onRevokeOtherSessions,
 }) {
   const [apiHealth, setApiHealth] = useState(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
+  const computedIndex = useMemo(
+    () => (folderIndex ? null : buildFolderIndex(folders, documents)),
+    [documents, folderIndex, folders],
+  );
+  const index = folderIndex || computedIndex;
+
+  const navCounts = useMemo(() => {
+    let read = 0;
+    let favorites = 0;
+    let recent = 0;
+    for (const document of documents) {
+      if (document.status === "read") read += 1;
+      if (document.favorite) favorites += 1;
+      if (document.lastOpened) recent += 1;
+    }
+    return {
+      all: documents.length,
+      recent,
+      favorites,
+      unread: documents.length - read,
+    };
+  }, [documents]);
 
   const checkHealth = useCallback(async () => {
     setCheckingHealth(true);
@@ -33,6 +56,9 @@ export function Sidebar({
   }, [checkHealth]);
 
   const redisConnected = apiHealth?.redis === "connected";
+  const libraryHint = user?.user_metadata?.library_id_hint;
+  const avatarInitial = user ? (libraryHint?.[0] || "T").toUpperCase() : "?";
+
   return (
     <>
       <button className={`sidebar-scrim${open ? " visible" : ""}`} type="button" aria-label="Đóng menu" onClick={onClose} />
@@ -55,10 +81,11 @@ export function Sidebar({
               key={id}
               type="button"
               onClick={() => onViewChange(id)}
+              aria-current={view === id && !folderId ? "page" : undefined}
             >
               <Icon size={18} strokeWidth={1.8} />
               <span>{label}</span>
-              {id === "all" && <span className="nav-count">{documents.length}</span>}
+              <span className="nav-count">{navCounts[id]}</span>
             </button>
           ))}
           <div className="folder-section-head">
@@ -69,19 +96,24 @@ export function Sidebar({
             </div>
           </div>
           <div className="folder-nav">
-            {folders.map((folder) => (
-              <button
-                className={`nav-item folder-item${folderId === folder.id ? " active" : ""}`}
-                key={folder.id}
-                type="button"
-                title={getFolderPath(folder, folders)}
-                onClick={() => onFolderSelect(folder.id)}
-              >
-                <Folder size={17} strokeWidth={1.8} />
-                <span>{getFolderPath(folder, folders)}</span>
-                <span className="nav-count">{documents.filter((document) => document.folderId === folder.id).length}</span>
-              </button>
-            ))}
+            {folders.map((folder) => {
+              const depth = index.depthOf(folder.id);
+              return (
+                <button
+                  className={`nav-item folder-item${folderId === folder.id ? " active" : ""}`}
+                  key={folder.id}
+                  type="button"
+                  title={index.pathOf(folder.id)}
+                  aria-current={folderId === folder.id ? "page" : undefined}
+                  style={{ paddingLeft: `${11 + Math.min(depth, 4) * 13}px` }}
+                  onClick={() => onFolderSelect(folder.id)}
+                >
+                  <Folder size={17} strokeWidth={1.8} />
+                  <span>{folder.name}</span>
+                  <span className="nav-count">{index.countOf(folder.id)}</span>
+                </button>
+              );
+            })}
             {!folders.length && <p className="folder-empty">Thư mục mới sẽ hiện ở đây.</p>}
           </div>
         </nav>
@@ -128,9 +160,9 @@ export function Sidebar({
             </div>
           </div>
           <div className="profile">
-            <div className="avatar">{user ? "M" : "?"}</div>
+            <div className="avatar">{avatarInitial}</div>
             <div className="profile-info">
-              <strong>{user ? `Thư viện #${user.user_metadata?.library_id_hint || "cá nhân"}` : "Chưa đăng nhập"}</strong>
+              <strong>{user ? `Thư viện #${libraryHint || "cá nhân"}` : "Chưa đăng nhập"}</strong>
               <span><i className={user ? "online-dot" : ""} />{user ? "Đã kết nối riêng tư" : "Kết nối Supabase"}</span>
             </div>
             <button className="profile-action" type="button" onClick={user ? onSignOut : onAuth}>

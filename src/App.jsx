@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from "react";
-import { ArrowDownAZ, BookMarked, BookOpen, Check, Grid2X2, List, Plus, Sparkles } from "lucide-react";
+import { useDeferredValue, useMemo, useRef, useState } from "react";
+import { ArrowDownAZ, BookMarked, BookOpen, Check, Grid2X2, List, Plus, Sparkles, UploadCloud } from "lucide-react";
 import { AuthModal } from "./components/AuthModal";
 import { DocumentGrid } from "./components/DocumentGrid";
 import { FolderDialog } from "./components/FolderDialog";
@@ -7,9 +7,10 @@ import { Sidebar } from "./components/Sidebar";
 import { Toast } from "./components/Toast";
 import { TopBar } from "./components/TopBar";
 import { useAuth } from "./hooks/useAuth";
+import { useFolderIndex } from "./hooks/useFolderIndex";
 import { useLibrary } from "./hooks/useLibrary";
+import { useToast } from "./hooks/useToast";
 import { isSupabaseConfigured, supabaseSetupMessage } from "./lib/supabase";
-import { getFolderPath } from "./lib/library-utils";
 import "./styles.css";
 
 const VIEW_LABELS = {
@@ -19,25 +20,38 @@ const VIEW_LABELS = {
   unread: ["Chưa đọc", "Một vài điều thú vị vẫn đang chờ bạn."],
 };
 
+const READABLE_EXTENSIONS = new Set(["pdf", "epub", "azw3", "txt", "md", "csv", "json", "log", "jpg", "jpeg", "png", "gif", "webp", "svg"]);
+
+function isReadableDocument(document) {
+  const extension = document.name.split(".").pop()?.toLowerCase() || "";
+  return READABLE_EXTENSIONS.has(extension)
+    || document.type === "application/pdf"
+    || document.type?.startsWith("image/")
+    || document.type?.startsWith("text/");
+}
+
+function hasFiles(event) {
+  return Array.from(event.dataTransfer?.types || []).includes("Files");
+}
+
 export default function App() {
-  const [toast, setToast] = useState("");
+  const { message: toast, notify, dismiss: dismissToast } = useToast();
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const [view, setView] = useState("all");
   const [folderId, setFolderId] = useState(null);
   const [sort, setSort] = useState("newest");
   const [layout, setLayout] = useState("grid");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const fileInput = useRef(null);
   const folderInput = useRef(null);
-  const toastTimer = useRef(null);
-  const notify = useCallback((message) => {
-    setToast(message);
-    window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(""), 4200);
-  }, []);
+  const dragDepth = useRef(0);
+
   const auth = useAuth(notify);
   const library = useLibrary(auth.user, notify);
+  const folderIndex = useFolderIndex(library.folders, library.documents);
 
   const visibleDocuments = useMemo(() => {
     let items = [...library.documents];
@@ -45,28 +59,49 @@ export default function App() {
     else if (view === "favorites") items = items.filter((item) => item.favorite);
     else if (view === "unread") items = items.filter((item) => item.status !== "read");
     else if (view === "recent") {
-      items = items.sort((a, b) => (b.lastOpened || b.addedAt) - (a.lastOpened || a.addedAt)).slice(0, 20);
+      items = items
+        .filter((item) => item.lastOpened)
+        .sort((a, b) => b.lastOpened - a.lastOpened)
+        .slice(0, 20);
     }
-    const query = search.trim().toLocaleLowerCase("vi");
+
+    const query = deferredSearch.trim().toLocaleLowerCase("vi");
     if (query) {
-      items = items.filter((item) => {
-        const folder = library.folders.find((candidate) => candidate.id === item.folderId);
-        return item.name.toLocaleLowerCase("vi").includes(query)
-          || item.relativePath.toLocaleLowerCase("vi").includes(query)
-          || getFolderPath(folder, library.folders).toLocaleLowerCase("vi").includes(query);
-      });
+      items = items.filter((item) => item.name.toLocaleLowerCase("vi").includes(query)
+        || item.relativePath.toLocaleLowerCase("vi").includes(query)
+        || folderIndex.pathOf(item.folderId).toLocaleLowerCase("vi").includes(query));
     }
-    if (view !== "recent") {
+
+    if (view !== "recent" || folderId) {
       if (sort === "name") items.sort((a, b) => a.name.localeCompare(b.name, "vi"));
       else if (sort === "oldest") items.sort((a, b) => a.addedAt - b.addedAt);
+      else if (sort === "opened") items.sort((a, b) => (b.lastOpened || 0) - (a.lastOpened || 0));
       else items.sort((a, b) => b.addedAt - a.addedAt);
     }
     return items;
-  }, [folderId, library.documents, library.folders, search, sort, view]);
+  }, [deferredSearch, folderId, folderIndex, library.documents, sort, view]);
 
-  const currentView = folderId
-    ? [getFolderPath(library.folders.find((item) => item.id === folderId), library.folders) || "Thư mục", "Tài liệu trong thư mục này."]
-    : VIEW_LABELS[view];
+  const currentView = useMemo(() => {
+    if (folderId) {
+      const path = folderIndex.pathOf(folderId) || "Thư mục";
+      return [path, "Tài liệu trong thư mục này."];
+    }
+    return VIEW_LABELS[view];
+  }, [folderId, folderIndex, view]);
+
+  const readCount = useMemo(
+    () => library.documents.reduce((total, item) => total + (item.status === "read" ? 1 : 0), 0),
+    [library.documents],
+  );
+
+  const recentDocument = useMemo(() => {
+    let latest = null;
+    for (const item of library.documents) {
+      if (!item.lastOpened || !isReadableDocument(item)) continue;
+      if (!latest || item.lastOpened > latest.lastOpened) latest = item;
+    }
+    return latest;
+  }, [library.documents]);
 
   function requireUser() {
     if (!isSupabaseConfigured) {
@@ -85,17 +120,51 @@ export default function App() {
     (folder ? folderInput : fileInput).current?.click();
   }
 
+  async function uploadFiles(files, isFolderUpload = false) {
+    if (!files?.length) return;
+    try {
+      await library.uploadFiles(files, folderId, isFolderUpload);
+    } catch (error) {
+      console.error("Không thể tải tài liệu lên.", error);
+      notify(`Không thể tải lên: ${error.message}`);
+    }
+  }
+
   async function uploadSelection(event, isFolderUpload = false) {
     const input = event.currentTarget;
     if (!input.files?.length) return;
     try {
-      await library.uploadFiles(input.files, folderId, isFolderUpload);
-    } catch (error) {
-      console.error("Không thể tải tài liệu lên.", error);
-      notify(`Không thể tải lên: ${error.message}`);
+      await uploadFiles(input.files, isFolderUpload);
     } finally {
       input.value = "";
     }
+  }
+
+  function handleDragEnter(event) {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepth.current += 1;
+    if (dragDepth.current === 1) setDragActive(true);
+  }
+
+  function handleDragOver(event) {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }
+
+  function handleDragLeave() {
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragActive(false);
+  }
+
+  async function handleDrop(event) {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepth.current = 0;
+    setDragActive(false);
+    if (!requireUser()) return;
+    await uploadFiles(event.dataTransfer?.files);
   }
 
   async function createFolder(name) {
@@ -158,10 +227,18 @@ export default function App() {
     setSidebarOpen(false);
   }
 
-  const readCount = library.documents.filter((item) => item.status === "read").length;
+  const hasDocuments = library.documents.length > 0;
+  const uploadTotal = library.uploadProgress?.total || 0;
+  const uploadDone = library.uploadProgress?.done || 0;
 
   return (
-    <div className="app-shell">
+    <div
+      className={`app-shell${dragActive ? " is-dragging" : ""}`}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       <Sidebar
         user={auth.user}
         sessions={auth.sessions}
@@ -170,6 +247,7 @@ export default function App() {
         folderId={folderId}
         folders={library.folders}
         documents={library.documents}
+        folderIndex={folderIndex}
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
         onViewChange={selectView}
@@ -191,6 +269,7 @@ export default function App() {
           onAuth={auth.openAuth}
           onSignOut={signOut}
           uploading={library.uploading}
+          title={currentView[0]}
         />
         <div className="page-content">
           {!isSupabaseConfigured && (
@@ -199,12 +278,34 @@ export default function App() {
               <span>{supabaseSetupMessage}</span>
             </div>
           )}
-          {library.uploading && <div className="upload-banner" role="status">Đang tải tệp lên thư viện. Không đóng trang cho đến khi hoàn tất.</div>}
-          <section className="hero">
+          {library.uploading && (
+            <div className="upload-banner" role="status">
+              <div className="upload-banner-text">
+                <span>Đang tải tệp lên thư viện. Không đóng trang cho đến khi hoàn tất.</span>
+                {uploadTotal > 0 && <strong>{uploadDone}/{uploadTotal}</strong>}
+              </div>
+              {uploadTotal > 0 && (
+                <div className="upload-progress-track" aria-hidden="true">
+                  <i style={{ width: `${Math.round((uploadDone / uploadTotal) * 100)}%` }} />
+                </div>
+              )}
+            </div>
+          )}
+
+          <section className={`hero${hasDocuments ? " is-compact" : ""}`}>
             <div className="hero-copy">
-              <span className="eyebrow"><Sparkles size={14} /> MỘT GÓC NHỎ DÀNH CHO NHỮNG ĐIỀU HAY</span>
-              <h1>Mở một trang sách,<br /><em>mở một chân trời.</em></h1>
-              <p>Sách, tài liệu và những ý tưởng bạn muốn giữ lại — tất cả trong thư viện riêng.</p>
+              <span className="eyebrow"><Sparkles size={14} /> {hasDocuments ? "TIẾP TỤC HÀNH TRÌNH" : "MỘT GÓC NHỎ DÀNH CHO NHỮNG ĐIỀU HAY"}</span>
+              {hasDocuments ? (
+                <>
+                  <h1>Một trang nữa,<br /><em>một điều mới.</em></h1>
+                  <p>{recentDocument ? `Bạn đang đọc “${recentDocument.name}”. Tiếp tục từ nơi đã dừng lại.` : "Thư viện của bạn đã sẵn sàng. Chọn một cuốn và bắt đầu."}</p>
+                </>
+              ) : (
+                <>
+                  <h1>Mở một trang sách,<br /><em>mở một chân trời.</em></h1>
+                  <p>Sách, tài liệu và những ý tưởng bạn muốn giữ lại — tất cả trong thư viện riêng.</p>
+                </>
+              )}
             </div>
             <div className="hero-art" aria-hidden="true">
               <span className="hero-orbit orbit-one" /><span className="hero-orbit orbit-two" />
@@ -213,7 +314,14 @@ export default function App() {
               <span className="hero-book hero-book-front"><i /><i /><i /></span>
               <span className="hero-star star-one">✦</span><span className="hero-star star-two">✧</span>
             </div>
-            <button className="button button-primary hero-upload" type="button" onClick={() => chooseUpload(false)}><Plus size={18} /> Thêm tài liệu</button>
+            <div className="hero-actions">
+              {recentDocument && (
+                <button className="button button-quiet hero-continue" type="button" onClick={() => openDocument(recentDocument)} title={recentDocument.name}>
+                  <BookOpen size={17} /> Đọc tiếp
+                </button>
+              )}
+              <button className="button button-primary hero-upload" type="button" onClick={() => chooseUpload(false)}><Plus size={18} /> Thêm tài liệu</button>
+            </div>
           </section>
 
           <section className="stats-row" aria-label="Tổng quan thư viện">
@@ -230,7 +338,7 @@ export default function App() {
                 <p>{currentView[1]}</p>
               </div>
               <div className="library-tools">
-                <label className="sort-control"><ArrowDownAZ size={17} /><select value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Sắp xếp tài liệu"><option value="newest">Mới thêm</option><option value="name">Tên A–Z</option><option value="oldest">Cũ nhất</option></select></label>
+                <label className="sort-control"><ArrowDownAZ size={17} /><select value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Sắp xếp tài liệu"><option value="newest">Mới thêm</option><option value="name">Tên A–Z</option><option value="opened">Vừa đọc</option><option value="oldest">Cũ nhất</option></select></label>
                 <div className="layout-switch" role="group" aria-label="Kiểu hiển thị">
                   <button className={layout === "grid" ? "selected" : ""} type="button" onClick={() => setLayout("grid")} aria-label="Hiển thị dạng lưới"><Grid2X2 size={17} /></button>
                   <button className={layout === "list" ? "selected" : ""} type="button" onClick={() => setLayout("list")} aria-label="Hiển thị dạng danh sách"><List size={18} /></button>
@@ -243,9 +351,12 @@ export default function App() {
               <DocumentGrid
                 documents={visibleDocuments}
                 folders={library.folders}
+                folderIndex={folderIndex}
                 layout={layout}
                 loading={false}
                 searching={Boolean(search)}
+                emptyTitle={folderId ? "Thư mục này đang trống" : undefined}
+                emptyMessage={folderId ? "Thêm tài liệu hoặc kéo thả tệp vào đây để bắt đầu." : undefined}
                 onOpen={openDocument}
                 onFavorite={(id) => runAction(() => library.toggleFavorite(id))}
                 onDownload={(item) => runAction(() => library.downloadDocument(item))}
@@ -253,12 +364,23 @@ export default function App() {
                 onRead={(id) => runAction(() => library.toggleRead(id))}
                 onUpload={() => chooseUpload(false)}
                 onLogin={!auth.user ? auth.openAuth : null}
+                onClearSearch={() => setSearch("")}
               />
             )}
           </section>
           <footer className="page-footer"><span>Đọc chậm thôi, điều hay sẽ ở lại.</span><span><i /> Thư viện cá nhân · lưu trữ riêng tư</span></footer>
         </div>
       </main>
+
+      {dragActive && (
+        <div className="drop-overlay" aria-hidden="true">
+          <div className="drop-overlay-card">
+            <UploadCloud size={34} strokeWidth={1.5} />
+            <strong>Thả tệp để thêm vào thư viện</strong>
+            <span>{folderId ? `Vào thư mục “${folderIndex.nameOf(folderId)}”` : "Vào thư viện của bạn"}</span>
+          </div>
+        </div>
+      )}
 
       <input ref={fileInput} className="visually-hidden" type="file" multiple onChange={uploadSelection} />
       <input ref={folderInput} className="visually-hidden" type="file" webkitdirectory="" multiple onChange={(event) => uploadSelection(event, true)} />
@@ -274,7 +396,7 @@ export default function App() {
         onClose={() => setFolderDialogOpen(false)}
         onCreate={createFolder}
       />
-      <Toast message={toast} onClose={() => setToast("")} />
+      <Toast message={toast} onClose={dismissToast} />
     </div>
   );
 }

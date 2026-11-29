@@ -157,6 +157,7 @@ export const PdfReader = forwardRef(function PdfReader({ blob, initialProgress, 
   const initialPageNumberRef = useRef(Number.isInteger(initialProgress?.pageNumber) ? initialProgress.pageNumber : 1);
   const pageNumberRef = useRef(initialPageNumberRef.current);
   const touchStartRef = useRef(null);
+  const searchCacheRef = useRef({ query: "", pages: [] });
   const [pdf, setPdf] = useState(null);
   const [pageNumber, setPageNumber] = useState(pageNumberRef.current);
   const [totalPages, setTotalPages] = useState(0);
@@ -209,20 +210,46 @@ export const PdfReader = forwardRef(function PdfReader({ blob, initialProgress, 
         scrollToPage(restorePage);
       }
     },
-    search: async (query) => {
+    search: async (query, options = {}) => {
       if (!pdf || !totalPages) throw new Error("PDF chưa sẵn sàng để tìm kiếm.");
       const cleanQuery = query.toLocaleLowerCase("vi");
-      for (let offset = 0; offset < totalPages; offset += 1) {
-        const foundPage = ((pageNumberRef.current - 1 + offset) % totalPages) + 1;
-        const page = await pdf.getPage(foundPage);
-        const content = await page.getTextContent();
-        const text = content.items.map((item) => item.str || "").join(" ").toLocaleLowerCase("vi");
-        if (text.includes(cleanQuery)) {
-          scrollToPage(foundPage);
-          return `Tìm thấy ở trang ${foundPage} / ${totalPages}.`;
+      let cache = searchCacheRef.current;
+      if (cache.query !== cleanQuery) {
+        const pages = [];
+        for (let pageIndex = 1; pageIndex <= totalPages; pageIndex += 1) {
+          const page = await pdf.getPage(pageIndex);
+          const content = await page.getTextContent();
+          const text = content.items.map((item) => item.str || "").join(" ").toLocaleLowerCase("vi");
+          if (text.includes(cleanQuery)) pages.push(pageIndex);
         }
+        cache = { query: cleanQuery, pages };
+        searchCacheRef.current = cache;
       }
-      return "Không tìm thấy nội dung phù hợp trong PDF.";
+      if (!cache.pages.length) {
+        return { total: 0, current: 0, message: "Không tìm thấy nội dung phù hợp trong PDF." };
+      }
+      const currentPage = pageNumberRef.current;
+      let index;
+      if (options.direction === "next") {
+        index = cache.pages.findIndex((pageIndex) => pageIndex > currentPage);
+        if (index < 0) index = 0;
+      } else if (options.direction === "prev") {
+        index = -1;
+        for (let cursor = cache.pages.length - 1; cursor >= 0; cursor -= 1) {
+          if (cache.pages[cursor] < currentPage) { index = cursor; break; }
+        }
+        if (index < 0) index = cache.pages.length - 1;
+      } else {
+        index = cache.pages.findIndex((pageIndex) => pageIndex >= currentPage);
+        if (index < 0) index = 0;
+      }
+      const targetPage = cache.pages[index];
+      scrollToPage(targetPage);
+      return {
+        total: cache.pages.length,
+        current: index + 1,
+        message: `Trang ${targetPage} / ${totalPages}`,
+      };
     },
   }), [pdf, totalPages]);
 
