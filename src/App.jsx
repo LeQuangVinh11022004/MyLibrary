@@ -11,7 +11,9 @@ import { useFolderIndex } from "./hooks/useFolderIndex";
 import { useLibrary } from "./hooks/useLibrary";
 import { useToast } from "./hooks/useToast";
 import { isSupabaseConfigured, supabaseSetupMessage } from "./lib/supabase";
+import { getFileKind } from "./lib/library-utils";
 import "./styles.css";
+import "./styles-v2.css";
 
 const VIEW_LABELS = {
   all: ["Tất cả sách", "Mọi cuốn sách và tài liệu, được sắp xếp gọn gàng."],
@@ -34,6 +36,25 @@ function hasFiles(event) {
   return Array.from(event.dataTransfer?.types || []).includes("Files");
 }
 
+const TYPE_FILTERS = [
+  { id: "all", label: "Mọi loại" },
+  { id: "PDF", label: "PDF" },
+  { id: "EBOOK", label: "Sách điện tử" },
+  { id: "TEXT", label: "Văn bản" },
+  { id: "IMAGE", label: "Hình ảnh" },
+  { id: "OTHER", label: "Khác" },
+];
+
+function documentCategory(document) {
+  const kind = getFileKind(document).label;
+  if (kind === "PDF") return "PDF";
+  if (["EPUB", "AZW3", "MOBI", "AZW"].includes(kind)) return "EBOOK";
+  if (kind === "ẢNH") return "IMAGE";
+  const extension = document.name.split(".").pop()?.toLowerCase() || "";
+  if (document.type?.startsWith("text/") || ["txt", "md", "csv", "json", "log"].includes(extension)) return "TEXT";
+  return "OTHER";
+}
+
 export default function App() {
   const { message: toast, notify, dismiss: dismissToast } = useToast();
   const [search, setSearch] = useState("");
@@ -42,6 +63,7 @@ export default function App() {
   const [folderId, setFolderId] = useState(null);
   const [sort, setSort] = useState("newest");
   const [layout, setLayout] = useState("grid");
+  const [typeFilter, setTypeFilter] = useState("all");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);
   const [dragActive, setDragActive] = useState(false);
@@ -72,6 +94,10 @@ export default function App() {
         || folderIndex.pathOf(item.folderId).toLocaleLowerCase("vi").includes(query));
     }
 
+    if (typeFilter !== "all") {
+      items = items.filter((item) => documentCategory(item) === typeFilter);
+    }
+
     if (view !== "recent" || folderId) {
       if (sort === "name") items.sort((a, b) => a.name.localeCompare(b.name, "vi"));
       else if (sort === "oldest") items.sort((a, b) => a.addedAt - b.addedAt);
@@ -79,7 +105,7 @@ export default function App() {
       else items.sort((a, b) => b.addedAt - a.addedAt);
     }
     return items;
-  }, [deferredSearch, folderId, folderIndex, library.documents, sort, view]);
+  }, [deferredSearch, folderId, folderIndex, library.documents, sort, typeFilter, view]);
 
   const currentView = useMemo(() => {
     if (folderId) {
@@ -339,6 +365,7 @@ export default function App() {
               </div>
               <div className="library-tools">
                 <label className="sort-control"><ArrowDownAZ size={17} /><select value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Sắp xếp tài liệu"><option value="newest">Mới thêm</option><option value="name">Tên A–Z</option><option value="opened">Vừa đọc</option><option value="oldest">Cũ nhất</option></select></label>
+                <label className="sort-control type-filter-control"><select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} aria-label="Lọc theo loại tài liệu">{TYPE_FILTERS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
                 <div className="layout-switch" role="group" aria-label="Kiểu hiển thị">
                   <button className={layout === "grid" ? "selected" : ""} type="button" onClick={() => setLayout("grid")} aria-label="Hiển thị dạng lưới"><Grid2X2 size={17} /></button>
                   <button className={layout === "list" ? "selected" : ""} type="button" onClick={() => setLayout("list")} aria-label="Hiển thị dạng danh sách"><List size={18} /></button>
@@ -354,7 +381,7 @@ export default function App() {
                 folderIndex={folderIndex}
                 layout={layout}
                 loading={false}
-                searching={Boolean(search)}
+                searching={Boolean(search) || typeFilter !== "all"}
                 emptyTitle={folderId ? "Thư mục này đang trống" : undefined}
                 emptyMessage={folderId ? "Thêm tài liệu hoặc kéo thả tệp vào đây để bắt đầu." : undefined}
                 onOpen={openDocument}
@@ -364,7 +391,7 @@ export default function App() {
                 onRead={(id) => runAction(() => library.toggleRead(id))}
                 onUpload={() => chooseUpload(false)}
                 onLogin={!auth.user ? auth.openAuth : null}
-                onClearSearch={() => setSearch("")}
+                onClearSearch={() => { setSearch(""); setTypeFilter("all"); }}
               />
             )}
           </section>

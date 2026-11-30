@@ -18,6 +18,7 @@ import { useReaderDocument } from "./useReaderDocument";
 import { useReaderSettings } from "./useReaderSettings";
 import { useReaderShortcuts } from "./useReaderShortcuts";
 import "./reader.css";
+import "./reader-v2.css";
 
 const EpubReader = lazy(() => import("./EpubReader").then(({ EpubReader: Reader }) => ({ default: Reader })));
 const PdfReader = lazy(() => import("./PdfReader").then(({ PdfReader: Reader }) => ({ default: Reader })));
