@@ -211,3 +211,20 @@ a:focus-visible {
   .document-card { border-radius: 14px; }
   .book-art { border-radius: 14px 14px 0 0; }
 }
+
+/* Reading-progress filter & sort polish */
+.library-tools { flex-wrap: wrap; }
+.type-filter-control { max-width: 170px; }
+.type-filter-control select { max-width: 132px; }
+@media (max-width: 640px) {
+  .library-tools { width: 100%; }
+  .sort-control { flex: 1 1 calc(50% - 4px); min-width: 0; }
+  .sort-control select { width: 100%; min-width: 0; }
+}
+
+/* Reading insights fourth stat */
+.stats-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.stat-card.stat-reading .stat-icon { background: var(--green-light); color: var(--green); }
+@media (max-width: 640px) {
+  .stats-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

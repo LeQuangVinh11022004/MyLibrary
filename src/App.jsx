@@ -11,7 +11,7 @@ import { useFolderIndex } from "./hooks/useFolderIndex";
 import { useLibrary } from "./hooks/useLibrary";
 import { useToast } from "./hooks/useToast";
 import { isSupabaseConfigured, supabaseSetupMessage } from "./lib/supabase";
-import { getFileKind } from "./lib/library-utils";
+import { getFileKind, getDocumentProgress } from "./lib/library-utils";
 import "./styles.css";
 import "./styles-v2.css";
 
@@ -45,6 +45,13 @@ const TYPE_FILTERS = [
   { id: "OTHER", label: "Khác" },
 ];
 
+const PROGRESS_FILTERS = [
+  { id: "all", label: "Mọi tiến độ" },
+  { id: "not-started", label: "Chưa bắt đầu" },
+  { id: "in-progress", label: "Đang đọc" },
+  { id: "done", label: "Đã đọc xong" },
+];
+
 function documentCategory(document) {
   const kind = getFileKind(document).label;
   if (kind === "PDF") return "PDF";
@@ -64,6 +71,7 @@ export default function App() {
   const [sort, setSort] = useState("newest");
   const [layout, setLayout] = useState("grid");
   const [typeFilter, setTypeFilter] = useState("all");
+  const [progressFilter, setProgressFilter] = useState("all");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);
   const [dragActive, setDragActive] = useState(false);
@@ -98,14 +106,25 @@ export default function App() {
       items = items.filter((item) => documentCategory(item) === typeFilter);
     }
 
+    if (progressFilter !== "all") {
+      items = items.filter((item) => {
+        const progress = getDocumentProgress(item.progress);
+        if (progressFilter === "not-started") return progress === null || progress <= 0;
+        if (progressFilter === "in-progress") return progress !== null && progress > 0 && progress < 100;
+        if (progressFilter === "done") return progress !== null && progress >= 100;
+        return true;
+      });
+    }
+
     if (view !== "recent" || folderId) {
       if (sort === "name") items.sort((a, b) => a.name.localeCompare(b.name, "vi"));
       else if (sort === "oldest") items.sort((a, b) => a.addedAt - b.addedAt);
       else if (sort === "opened") items.sort((a, b) => (b.lastOpened || 0) - (a.lastOpened || 0));
+      else if (sort === "progress") items.sort((a, b) => (getDocumentProgress(b.progress) ?? -1) - (getDocumentProgress(a.progress) ?? -1));
       else items.sort((a, b) => b.addedAt - a.addedAt);
     }
     return items;
-  }, [deferredSearch, folderId, folderIndex, library.documents, sort, typeFilter, view]);
+  }, [deferredSearch, folderId, folderIndex, library.documents, progressFilter, sort, typeFilter, view]);
 
   const currentView = useMemo(() => {
     if (folderId) {
@@ -119,6 +138,23 @@ export default function App() {
     () => library.documents.reduce((total, item) => total + (item.status === "read" ? 1 : 0), 0),
     [library.documents],
   );
+
+  const readingInsights = useMemo(() => {
+    let inProgress = 0;
+    let done = 0;
+    let progressTotal = 0;
+    let tracked = 0;
+    for (const item of library.documents) {
+      const progress = getDocumentProgress(item.progress);
+      if (progress === null) continue;
+      tracked += 1;
+      progressTotal += progress;
+      if (progress > 0 && progress < 100) inProgress += 1;
+      if (progress >= 100) done += 1;
+    }
+    const average = tracked ? Math.round(progressTotal / tracked) : 0;
+    return { inProgress, done, tracked, average };
+  }, [library.documents]);
 
   const recentDocument = useMemo(() => {
     let latest = null;
@@ -354,6 +390,7 @@ export default function App() {
             <article className="stat-card stat-books"><span className="stat-icon"><BookOpen size={19} /></span><div><span>TÀI LIỆU</span><strong>{library.documents.length}</strong></div><small>đang lưu giữ</small></article>
             <article className="stat-card stat-folders"><span className="stat-icon"><BookMarked size={19} /></span><div><span>THƯ MỤC</span><strong>{library.folders.length}</strong></div><small>được sắp xếp</small></article>
             <article className="stat-card stat-read"><span className="stat-icon"><Check size={19} /></span><div><span>ĐÃ ĐỌC</span><strong>{readCount}</strong></div><small>mỗi trang là một bước</small></article>
+            <article className="stat-card stat-reading"><span className="stat-icon"><BookOpen size={19} /></span><div><span>ĐANG ĐỌC</span><strong>{readingInsights.inProgress}</strong></div><small>{readingInsights.tracked ? `tiến độ TB ${readingInsights.average}%` : "chưa có tiến độ"}</small></article>
           </section>
 
           <section className="library-section">
@@ -364,8 +401,9 @@ export default function App() {
                 <p>{currentView[1]}</p>
               </div>
               <div className="library-tools">
-                <label className="sort-control"><ArrowDownAZ size={17} /><select value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Sắp xếp tài liệu"><option value="newest">Mới thêm</option><option value="name">Tên A–Z</option><option value="opened">Vừa đọc</option><option value="oldest">Cũ nhất</option></select></label>
+                <label className="sort-control"><ArrowDownAZ size={17} /><select value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Sắp xếp tài liệu"><option value="newest">Mới thêm</option><option value="name">Tên A–Z</option><option value="opened">Vừa đọc</option><option value="progress">Tiến độ đọc</option><option value="oldest">Cũ nhất</option></select></label>
                 <label className="sort-control type-filter-control"><select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} aria-label="Lọc theo loại tài liệu">{TYPE_FILTERS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
+                <label className="sort-control type-filter-control"><select value={progressFilter} onChange={(event) => setProgressFilter(event.target.value)} aria-label="Lọc theo tiến độ đọc">{PROGRESS_FILTERS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
                 <div className="layout-switch" role="group" aria-label="Kiểu hiển thị">
                   <button className={layout === "grid" ? "selected" : ""} type="button" onClick={() => setLayout("grid")} aria-label="Hiển thị dạng lưới"><Grid2X2 size={17} /></button>
                   <button className={layout === "list" ? "selected" : ""} type="button" onClick={() => setLayout("list")} aria-label="Hiển thị dạng danh sách"><List size={18} /></button>
@@ -381,7 +419,7 @@ export default function App() {
                 folderIndex={folderIndex}
                 layout={layout}
                 loading={false}
-                searching={Boolean(search) || typeFilter !== "all"}
+                searching={Boolean(search) || typeFilter !== "all" || progressFilter !== "all"}
                 emptyTitle={folderId ? "Thư mục này đang trống" : undefined}
                 emptyMessage={folderId ? "Thêm tài liệu hoặc kéo thả tệp vào đây để bắt đầu." : undefined}
                 onOpen={openDocument}
@@ -391,7 +429,7 @@ export default function App() {
                 onRead={(id) => runAction(() => library.toggleRead(id))}
                 onUpload={() => chooseUpload(false)}
                 onLogin={!auth.user ? auth.openAuth : null}
-                onClearSearch={() => { setSearch(""); setTypeFilter("all"); }}
+                onClearSearch={() => { setSearch(""); setTypeFilter("all"); setProgressFilter("all"); }}
               />
             )}
           </section>
